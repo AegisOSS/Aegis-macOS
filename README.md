@@ -106,7 +106,7 @@ swift test
 
 # Optional integration checks from the full backend checkout
 .venv-swift/bin/python -m pytest tests/test_mlx_backend.py -q
-.venv-swift/bin/python apps/macos/AegisEdgeApp/IntegrationTests/verify_worker.py "$PWD"
+.venv-swift/bin/python ../Aegis-macOS/IntegrationTests/verify_worker.py "$PWD"
 ```
 
 The integration test requires exported bundles and the bundled sample tiles.

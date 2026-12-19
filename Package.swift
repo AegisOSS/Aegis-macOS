@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "AegisEdgeApp",
+    name: "Aegis",
     platforms: [.macOS(.v15)],
     products: [
-        .executable(name: "AegisEdgeApp", targets: ["AegisEdgeApp"]),
+        .executable(name: "Aegis", targets: ["Aegis"]),
     ],
     targets: [
-        .executableTarget(name: "AegisEdgeApp", resources: [.copy("Resources/workstation.py"), .copy("Resources/Icons")]),
+        .executableTarget(name: "Aegis", resources: [.copy("Resources/workstation.py"), .copy("Resources/Icons")]),
         .testTarget(
-            name: "AegisEdgeAppTests",
-            dependencies: ["AegisEdgeApp"]
+            name: "AegisTests",
+            dependencies: ["Aegis"]
         ),
     ]
 )

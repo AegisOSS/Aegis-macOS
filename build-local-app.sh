@@ -7,13 +7,13 @@ bin=$(swift build --show-bin-path)
 app="$PWD/.build/Aegis.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS"
-cp "$bin/AegisEdgeApp" "$app/Contents/MacOS/"
-ditto "$bin/AegisEdgeApp_AegisEdgeApp.bundle" "$resources/AegisEdgeApp_AegisEdgeApp.bundle"
+cp "$bin/Aegis" "$app/Contents/MacOS/"
+ditto "$bin/Aegis_Aegis.bundle" "$resources/Aegis_Aegis.bundle"
 plist="$app/Contents/Info.plist"
 xcrun actool Artwork/Aegis.icon --compile "$resources" --platform macosx \
   --minimum-deployment-target 15.0 --app-icon Aegis --target-device mac \
   --output-partial-info-plist "$plist"
-for pair in CFBundleIdentifier=org.aegisoss.AegisEdgeApp CFBundleExecutable=AegisEdgeApp \
+for pair in CFBundleIdentifier=org.aegisoss.Aegis CFBundleExecutable=Aegis \
   CFBundleName=Aegis CFBundlePackageType=APPL CFBundleVersion=1 CFBundleShortVersionString=1.0 LSMinimumSystemVersion=15.0; do
   plutil -replace "${pair%%=*}" -string "${pair#*=}" "$plist"
 done

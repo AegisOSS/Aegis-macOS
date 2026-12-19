@@ -1,7 +1,7 @@
 import json,subprocess,time,shutil,sys,tempfile
 from pathlib import Path
 root=Path(sys.argv[1]).resolve()
-worker=Path(__file__).resolve().parents[1]/'Sources/AegisEdgeApp/Resources/workstation.py'
+worker=Path(__file__).resolve().parents[1]/'Sources/Aegis/Resources/workstation.py'
 base=Path(tempfile.mkdtemp(prefix='aegis-job-test-'))
 source=base/'inputs';source.mkdir(exist_ok=True)
 valid=root/'sample/cancerous/lc25000_cancer_idx1000.png'

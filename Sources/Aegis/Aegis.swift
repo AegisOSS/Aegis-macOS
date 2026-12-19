@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - App Entry Point
 
 @main
-public struct AegisEdgeApp: App {
+public struct Aegis: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.colorScheme) private var appearance
     @State private var state = AegisAppState()
@@ -43,7 +43,7 @@ public struct AegisEdgeApp: App {
     public init() {}
 
     public var body: some Scene {
-        Window("Aegis Edge", id: "main") {
+        Window("Aegis", id: "main") {
             AegisAppShell(state: state, job: job)
                 .onAppear { appDelegate.jobController = job }
                 .onChange(of: appearance, initial: true) { _, scheme in

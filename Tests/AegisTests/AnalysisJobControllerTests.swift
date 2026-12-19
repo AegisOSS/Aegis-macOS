@@ -1,5 +1,5 @@
 import XCTest
-@testable import AegisEdgeApp
+@testable import Aegis
 
 final class AnalysisJobControllerTests: XCTestCase {
     @MainActor
