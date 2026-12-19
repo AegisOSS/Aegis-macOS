@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="Aegis.png"><img src="Aegis.png" width="160" height="160" alt="Aegis app icon"></a>
+  <a href="assets/Aegis.png"><img src="assets/Aegis.png" width="160" height="160" alt="Aegis app icon"></a>
 </p>
 <h1 align="center">Aegis for macOS</h1>
 
@@ -119,7 +119,7 @@ swift test
 The integration test requires exported bundles and the bundled sample tiles.
 It verifies pause/resume, mixed success/failure, retry without rerunning good
 files, immutable settings, MLX slide inference, spatial metadata, and original
-tile cropping. See `GUI_VALIDATION.md` for the manual GUI checks and limits.
+tile cropping.
 
 For region-backed large slides, also install `.[wsi]`; ordinary PIL fallback is
 limited to 16 million pixels. Background, QC rejection and unscanned tiles have

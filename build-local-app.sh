@@ -12,7 +12,7 @@ cp LICENSE "$resources/LICENSE"
 cp "$bin/Aegis" "$app/Contents/MacOS/"
 ditto "$bin/Aegis_Aegis.bundle" "$resources/Aegis_Aegis.bundle"
 plist="$app/Contents/Info.plist"
-xcrun actool Artwork/Aegis.icon --compile "$resources" --platform macosx \
+xcrun actool assets/Aegis.icon --compile "$resources" --platform macosx \
   --minimum-deployment-target 15.0 --app-icon Aegis --target-device mac \
   --output-partial-info-plist "$plist"
 for pair in CFBundleIdentifier=org.aegisoss.Aegis CFBundleExecutable=Aegis \
