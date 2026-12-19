@@ -18,3 +18,5 @@ jobs:
         run: bash ./build-local-app.sh
       - name: Run Swift tests
         run: swift test
+      - name: Test model downloads
+        run: python3 -m unittest discover -s IntegrationTests

@@ -1,0 +1,20 @@
+{
+  "1": {
+    "revision": "57ac3b5fb4eeb767fd78e4aa08004141ffe3e710",
+    "files": {
+      "checkpoint_best.pt": "70db7ac9723d9cc2d0f462b54fbd91d5fbb0ea848c2c8896549da949f256ee2b",
+      "mlx/stage1_weights.npz": "d4560665dc0249ca16c5c3b16d472dcc9ceb56fb983ca16127122f97e55b3c40",
+      "stage1_int8.onnx": "8fa2f51ec091f7e8e7aa6a5158b2399e2edb6d26953ce50c038e7580c2517b4c",
+      "mlx/stage1_weights.json": "4cfe5818d8ccf84319d193f88c517e935bc939556c68ba0b7d42013e7d4c3e57"
+    }
+  },
+  "2": {
+    "revision": "a0757ce4c438dfd3ff3b03086a933b52837dc6a1",
+    "files": {
+      "checkpoint_best.pt": "7869c80391b271eaa141e8da3daf656e26573ca96ded63232062128c1647e2b1",
+      "mlx/stage2_weights.npz": "b840fd920148ec672e237c011065db7cf19c13a4471c97ad25aa7ceb05b94f35",
+      "stage2_int8.onnx": "9005eb7b0481ef65264f2f3cea486f666bd9d01d5e7002ae3c9cc28509316698",
+      "mlx/stage2_weights.json": "637b912bd7de6138b1b4839fb271457ab8c4496350be497009f6b8b14b3b0883"
+    }
+  }
+}

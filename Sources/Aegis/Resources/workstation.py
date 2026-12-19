@@ -29,6 +29,59 @@ def parser():
     return p
 
 
+def fetch_weight(url, target, expected):
+    """Publish only complete, verified downloads and never replace local files."""
+    import hashlib
+    import tempfile
+    from urllib.request import urlopen
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        return
+    print(f"Downloading {target.name} from Hugging Face…", flush=True)
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(dir=target.parent) as temp:
+        with urlopen(url, timeout=60) as response:
+            while chunk := response.read(1024 * 1024):
+                digest.update(chunk)
+                temp.write(chunk)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"Checksum failed for {target.name}. Retry the download.")
+        temp.flush()
+        try:
+            os.link(temp.name, target)
+        except FileExistsError:
+            pass
+
+
+def ensure_weights(root, args):
+    import importlib.util
+    manifest = json.loads(Path(__file__).with_name('weights.json').read_text())
+    engines = {'mlx': 'mlx', 'onnx': 'onnxruntime', 'pytorch': 'torch'}
+    for stage, custom in enumerate((args.stage1_bundle, args.stage2_bundle), 1):
+        base = root / f'models/stage{stage}/artifacts'
+        paths = {'mlx': f'mlx/stage{stage}_weights.npz',
+                 'onnx': f'stage{stage}_int8.onnx', 'pytorch': 'checkpoint_best.pt'}
+        backend = args.backend
+        if custom and backend in ('mlx', 'auto'):
+            continue
+        if backend == 'auto':
+            available = [k for k, module in engines.items() if importlib.util.find_spec(module)]
+            if not available or any((base / paths[k]).is_file() for k in available):
+                continue
+            backend = available[0]
+        if backend == 'onnx' and (base / f'stage{stage}.onnx').is_file():
+            continue
+        name = paths[backend]
+        if (base / name).is_file():
+            continue
+        entry = manifest[str(stage)]
+        prefix = f"https://huggingface.co/AegisOSS/stage-{stage}/resolve/{entry['revision']}/"
+        names = [name.replace('.npz', '.json'), name] if backend == 'mlx' else [name]
+        for filename in names:
+            fetch_weight(prefix + filename, base / filename, entry['files'][filename])
+
+
 def main():
     p = parser()
     a = p.parse_args()
@@ -54,6 +107,15 @@ def main():
         copy_session(Path(a.input), out, importing=a.mode == 'import-session')
         return 0
     out.mkdir(parents=True, exist_ok=True)
+    if a.mode in {'tile', 'batch', 'wsi', 'preflight'}:
+        try:
+            ensure_weights(root, a)
+        except Exception as error:
+            message = f"Could not install model weights. Check your network and project permissions, then retry. {error}"
+            if a.mode == 'preflight':
+                atomic_json(out / 'preflight.json', dict(ok=False, checks=[dict(name='Weights', ok=False, detail=message)]))
+                return 1
+            raise RuntimeError(message) from error
     if a.mode == 'preflight':
         result = preflight(root, a.backend, a.stage1_bundle, a.stage2_bundle, a.profile, a.profile_name)
         atomic_json(out / 'preflight.json', result)

@@ -8,7 +8,7 @@ let package = Package(
         .executable(name: "Aegis", targets: ["Aegis"]),
     ],
     targets: [
-        .executableTarget(name: "Aegis", resources: [.copy("Resources/workstation.py"), .copy("Resources/Icons")]),
+        .executableTarget(name: "Aegis", resources: [.copy("Resources/workstation.py"), .copy("Resources/weights.json"), .copy("Resources/Icons")]),
         .testTarget(
             name: "AegisTests",
             dependencies: ["Aegis"]

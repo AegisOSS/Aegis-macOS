@@ -200,7 +200,7 @@ final class AnalysisJobController {
     func preflight() {
         guard !isRunning, !preflightRunning else { return }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aegis-preflight-\(UUID().uuidString)")
-        preflightRunning = true; preflightReport = "Checking the selected runtime and model bundles…"
+        preflightRunning = true; preflightReport = "Checking runtime and downloading any missing default weights…"
         let settings = SavedSession(version: 1, created: Date(), project: project, python: python, mode: "preflight", backend: backend, threshold: threshold, stain: stain, input: input?.path ?? project, stage1Bundle: stage1Bundle.isEmpty ? nil : stage1Bundle, stage2Bundle: stage2Bundle.isEmpty ? nil : stage2Bundle, profilePath: profilePath.isEmpty ? nil : profilePath, profileName: profileName.isEmpty ? nil : profileName)
         Task {
             let result = await WorkerUtility.run(settings: settings, directory: directory)
@@ -274,7 +274,14 @@ struct SavedSession: Codable, Sendable {
     var profileName: String? = nil
     static var root: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Aegis/Sessions") }
     func workerArguments(output: URL) -> [String] {
-        ["--project", project, "--input", input, "--output", output.path, "--mode", mode, "--threshold", String(threshold), "--backend", backend] + (stain ? ["--stain"] : []) + (stage1Bundle.map { ["--stage1-bundle", $0] } ?? []) + (stage2Bundle.map { ["--stage2-bundle", $0] } ?? []) + (profilePath.map { ["--profile", $0] } ?? []) + (profileName.map { ["--profile-name", $0] } ?? [])
+        var args = ["--project", project, "--input", input, "--output", output.path,
+                    "--mode", mode, "--threshold", String(threshold), "--backend", backend]
+        if stain { args.append("--stain") }
+        if let stage1Bundle { args += ["--stage1-bundle", stage1Bundle] }
+        if let stage2Bundle { args += ["--stage2-bundle", stage2Bundle] }
+        if let profilePath { args += ["--profile", profilePath] }
+        if let profileName { args += ["--profile-name", profileName] }
+        return args
     }
 }
 

@@ -481,6 +481,8 @@ struct PythonWorkspace: View {
                     Toggle("Stain normalization", isOn: $job.stain).disabled(job.process != nil)
                 }
                 Section {
+                    Text("Missing default weights download from Hugging Face on first analysis or runtime check. Images stay on your Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
                     DisclosureGroup("Runtime configuration") {
                     HStack { TextField("Project folder", text: $job.project); Button("Choose…") { chooseRuntimePath(\.project, directory: true) } }
                     HStack { TextField("Python executable", text: $job.python); Button("Choose…") { chooseRuntimePath(\.python) } }

@@ -6,7 +6,11 @@
 Native SwiftUI research workstation for macOS 15+. Real analysis and demo
 workspaces are explicitly separated in the sidebar.
 
-## Setup
+## Install
+
+Download the Apple Silicon DMG from [Releases](https://github.com/AegisOSS/Aegis-macOS/releases/latest). Open it and drag Aegis into Applications. The development-signed build is unnotarized and macOS may block it. The simulated demos run without a Python environment.
+
+## Build from source
 
 From the Swift package directory, run the app and its simulated demos with
 Swift 6 on macOS 15 or later.
@@ -18,15 +22,18 @@ swift run
 To build a signed local app with the icon, use Xcode 26 and run
 `./build-local-app.sh`, then `open .build/Aegis.app`.
 
-Real inference requires the separate Aegis Python backend and checkpoints.
-The public Swift repository contains the workstation and worker bridge only.
-If you have access to the backend, run these commands from its root:
+## Enable local inference
+
+Clone the [Aegis model backend](https://github.com/AegisOSS/Aegis) into a writable folder. With `uv` installed, run the following from its parent folder.
 
 ```sh
+git clone https://github.com/AegisOSS/Aegis.git
+cd Aegis
 uv venv --python 3.13 .venv-swift
 uv pip install --python .venv-swift/bin/python -e ".[macos]"
-.venv-swift/bin/python scripts/export_mlx.py
 ```
+
+Open **Analysis Settings → Runtime configuration → Check Runtime and Models**. Aegis downloads missing default weights from pinned AegisOSS revisions on Hugging Face during the check or first analysis. The default MLX download is about 51 MB. The worker verifies SHA-256 before installing files under `models/stage*/artifacts`. Existing files and custom MLX paths are preserved. Once the models are installed, inference runs locally. Images are never sent to the model host.
 
 In Analysis Settings, select the project folder and Python
 executable if they differ from `~/Developer/aegis` and its `.venv-swift` environment.
@@ -124,3 +131,7 @@ session to a different Python/project location, choose matching local models and
 Use Runtime for Saved Session; fingerprints must match. Older sessions without
 source identities remain viewable/exportable, with new analysis required for
 safe inference.
+
+## License
+
+Copyright © 2026 Ranveer Soni. Aegis for macOS is distributed under the [GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`), without warranty. The separate [Aegis model repository](https://github.com/AegisOSS/Aegis) remains MIT-licensed. Model weights have their own terms.
