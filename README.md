@@ -1,4 +1,7 @@
-# Aegis for macOS
+<p align="center">
+  <a href="Aegis.png"><img src="Aegis.png" width="160" height="160" alt="Aegis app icon"></a>
+</p>
+<h1 align="center">Aegis for macOS</h1>
 
 Native SwiftUI research workstation for macOS 15+. Real analysis and demo
 workspaces are explicitly separated in the sidebar.
