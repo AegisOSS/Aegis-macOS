@@ -96,7 +96,7 @@ migration is applied to unsupported session formats.
 ## Demo workspaces
 
 Tile, batch, slide, and runtime demonstrations live in the collapsible
-Demonstrations sidebar group. The app opens directly to Single Tile with MLX selected; the
+Demonstrations sidebar group. The app opens directly to Single Tile with experimental General v2 on MLX selected; the
 Overview and simulated Case Archive have been removed. Analysis settings use
 a separate native sheet. Batch images use a resizable image browser alongside
 a large preview, with predictions and review in the trailing results inspector,

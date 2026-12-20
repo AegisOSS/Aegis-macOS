@@ -7,7 +7,6 @@ struct SessionLibraryItem: Identifiable, Sendable {
     let directory: URL
     let session: SavedSession
     let status: String
-    let reviewed: Bool
     var name: String { URL(fileURLWithPath: session.input).lastPathComponent }
 }
 
@@ -20,7 +19,6 @@ enum SessionArchive {
     static func list(_ root: URL) -> [SessionLibraryItem] {
         ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []).compactMap { directory in
             guard let session = try? read(directory) else { return nil }
-            let review = ((try? Data(contentsOf: directory.appendingPathComponent("review.json"))).flatMap { try? JSONDecoder().decode(SessionReview.self, from: $0) })?.reviewed ?? false
             var status = FileManager.default.fileExists(atPath: directory.appendingPathComponent("complete.json").path) ? "Complete" : "Interrupted"
             if let data = try? Data(contentsOf: directory.appendingPathComponent("status.json")), let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let state = value["state"] as? String {
                 status = state.capitalized
@@ -32,7 +30,7 @@ enum SessionArchive {
                 }
             }
             if !FileManager.default.fileExists(atPath: session.input) { status += " · source missing" }
-            return SessionLibraryItem(directory: directory, session: session, status: status, reviewed: review)
+            return SessionLibraryItem(directory: directory, session: session, status: status)
         }.sorted { $0.session.created > $1.session.created }
     }
 }
@@ -43,9 +41,8 @@ struct SavedSessionsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var sessions: [SessionLibraryItem] = []
     @State private var search = ""
-    @State private var unreviewedOnly = false
     private var filtered: [SessionLibraryItem] {
-        sessions.filter { (!unreviewedOnly || !$0.reviewed) && (search.isEmpty || "\($0.name) \($0.status) \($0.session.backend) \($0.session.mode)".localizedCaseInsensitiveContains(search)) }
+        sessions.filter { search.isEmpty || "\($0.name) \($0.status) \($0.session.backend) \($0.session.mode)".localizedCaseInsensitiveContains(search) }
     }
     var body: some View {
         Group {
@@ -72,7 +69,6 @@ struct SavedSessionsView: View {
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if item.reviewed { Image(systemName: "checkmark.circle").foregroundStyle(.secondary).accessibilityLabel("Reviewed") }
                     Text(item.session.created, style: .date).font(.callout).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }.padding(.vertical, 12).contentShape(Rectangle())
@@ -90,10 +86,5 @@ struct SavedSessionsView: View {
         }
         .searchable(text: $search, prompt: "Search analyses")
         .navigationTitle("Saved Analyses")
-        .toolbar {
-            Menu {
-                Toggle("Unreviewed only", isOn: $unreviewedOnly)
-            } label: { Label("Filter", systemImage: "line.3.horizontal.decrease") }
-        }
     }
 }

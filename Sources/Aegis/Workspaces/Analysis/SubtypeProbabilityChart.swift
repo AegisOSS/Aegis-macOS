@@ -28,7 +28,7 @@ struct SubtypeProbabilityChart: View {
                     Spacer()
                 }
             }
-            DisclosureGroup(uncertain ? "Raw model scores" : "All subtype probabilities") {
+            StatefulInspectorDisclosure(title: uncertain ? "Raw model scores" : "All subtype probabilities") {
             Chart(codes, id: \.self) { code in
                 BarMark(
                     x: .value("Probability", probabilities[code] ?? 0),

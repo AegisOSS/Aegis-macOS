@@ -10,9 +10,13 @@ final class AnalysisJobController {
     var python: String { didSet { preferences.set(python, forKey: "aegisPython") } }
     var requestedInputMode: String?
     var mode = "tile"
-    var backend = "mlx"
-    var threshold = 0.15
-    var stain = false
+    static let generalThreshold = 0.3775406687981454 // sigmoid(-0.5)
+    var backend = "general-v2"
+    var defaultThreshold: Double { backend == "general-v2" ? Self.generalThreshold : 0.15 }
+    var backendTitle: String { backend == "general-v2" ? "General v2 · MLX" : backend.uppercased() }
+    var threshold = AnalysisJobController.generalThreshold
+    var stainMethod: String { didSet { preferences.set(stainMethod, forKey: "aegisStainMethod") } }
+    var stain: Bool { stainMethod != "none" }
     var stage1Bundle = ""
     var stage2Bundle = ""
     var profilePath = ""
@@ -22,9 +26,6 @@ final class AnalysisJobController {
     private(set) var process: Process?
     private(set) var activeSettings: SavedSession?
     var isPaused = false
-    var notes = ""
-    var reviewed = false
-    var rowReviews: [String: RowReview] = [:]
     var modelDetails = ""
     var failures: [FileFailure] = []
     var tiles: [SlideTile] = []
@@ -38,6 +39,10 @@ final class AnalysisJobController {
     private(set) var effectiveThreshold: Double?
     var preflightRunning = false
     var preflightReport = ""
+    var preflightChecks: [PreflightCheck] = []
+    var preflightModels: [String: PreflightModel] = [:]
+    var preflightTimings: [String: Double] = [:]
+    var preflightOK: Bool?
     private var polling: Task<Void, Never>?
     private let reader = AnalysisSnapshotReader()
     private var generation = UUID()
@@ -47,6 +52,7 @@ final class AnalysisJobController {
         let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer/aegis")
         project = preferences.string(forKey: "aegisProject") ?? home.path
         python = preferences.string(forKey: "aegisPython") ?? home.appendingPathComponent(".venv-swift/bin/python").path
+        stainMethod = preferences.string(forKey: "aegisStainMethod") ?? "none"
     }
 
     var isRunning: Bool { process != nil }
@@ -56,21 +62,8 @@ final class AnalysisJobController {
         guard !isRunning else { return }
         generation = UUID(); polling?.cancel(); polling = nil
         output = nil; activeSettings = nil; effectiveThreshold = nil
-        rows = []; reviewRows = []; tiles = []; failures = []; progress = nil; rowReviews = [:]
-        modelDetails = ""; slideSummary = [:]; log = ""; notes = ""; reviewed = false
-    }
-
-    func saveNotes() {
-        guard let output else { return }
-        do { try Data(notes.utf8).write(to: output.appendingPathComponent("notes.txt"), options: .atomic) }
-        catch { message = "Notes could not be saved: \(error.localizedDescription)" }
-    }
-
-    func setRowReview(_ path: String, status: String) {
-        guard let output else { return }
-        rowReviews[path] = RowReview(status: status)
-        do { try JSONEncoder().encode(rowReviews).write(to: output.appendingPathComponent("row-review.json"), options: .atomic) }
-        catch { message = "Review could not be saved: \(error.localizedDescription)" }
+        rows = []; reviewRows = []; tiles = []; failures = []; progress = nil
+        modelDetails = ""; slideSummary = [:]; log = ""
     }
 
     func transferSession(from source: URL, to destination: URL, importing: Bool) {
@@ -86,26 +79,17 @@ final class AnalysisJobController {
         }
     }
 
-    func saveReview() {
-        guard let output else { return }
-        do { try JSONEncoder().encode(SessionReview(reviewed: reviewed)).write(to: output.appendingPathComponent("review.json"), options: .atomic) }
-        catch { message = "Review state could not be saved: \(error.localizedDescription)" }
-    }
-
     func restore(_ directory: URL) {
         guard !isRunning else { message = "Finish or cancel the active job before opening another session."; return }
         do {
             let session = try SessionArchive.read(directory)
             clearPresentation()
             project = session.project; python = session.python; mode = session.mode; backend = session.backend
-            threshold = session.threshold; stain = session.stain
+            threshold = session.threshold; stainMethod = session.stainMethod ?? (session.stain ? "reinhard" : "none")
             stage1Bundle = session.stage1Bundle ?? ""; stage2Bundle = session.stage2Bundle ?? ""
             profilePath = session.profilePath ?? ""; profileName = session.profileName ?? ""
             input = URL(fileURLWithPath: session.input); output = directory; activeSettings = session
             preferences.set(directory.path, forKey: "aegisLastSession")
-            rowReviews = ((try? Data(contentsOf: directory.appendingPathComponent("row-review.json"))).flatMap { try? JSONDecoder().decode([String: RowReview].self, from: $0) }) ?? [:]
-            notes = (try? String(contentsOf: directory.appendingPathComponent("notes.txt"), encoding: .utf8)) ?? ""
-            reviewed = ((try? Data(contentsOf: directory.appendingPathComponent("review.json"))).flatMap { try? JSONDecoder().decode(SessionReview.self, from: $0) })?.reviewed ?? false
             refreshOnce(directory)
             message = FileManager.default.fileExists(atPath: session.input) ? "Saved session restored." : "Source is missing. Saved results remain available; use Relink Source to locate the same source."
         } catch { message = "Session could not be restored: \(error.localizedDescription)" }
@@ -127,7 +111,7 @@ final class AnalysisJobController {
             let settings: SavedSession
             if resuming { settings = try SessionArchive.read(directory) }
             else {
-                settings = SavedSession(version: 1, created: Date(), project: project, python: python, mode: mode, backend: backend, threshold: threshold, stain: stain, input: input.path, stage1Bundle: stage1Bundle.isEmpty ? nil : stage1Bundle, stage2Bundle: stage2Bundle.isEmpty ? nil : stage2Bundle, profilePath: profilePath.isEmpty ? nil : profilePath, profileName: profileName.isEmpty ? nil : profileName)
+                settings = SavedSession(version: 1, created: Date(), project: project, python: python, mode: mode, backend: backend, threshold: threshold, stain: stain, stainMethod: stainMethod == "none" ? nil : stainMethod, input: input.path, stage1Bundle: stage1Bundle.isEmpty ? nil : stage1Bundle, stage2Bundle: stage2Bundle.isEmpty ? nil : stage2Bundle, profilePath: profilePath.isEmpty ? nil : profilePath, profileName: profileName.isEmpty ? nil : profileName)
                 try JSONEncoder().encode(settings).write(to: directory.appendingPathComponent("session.json"), options: .atomic)
                 clearPresentation()
             }
@@ -201,10 +185,18 @@ final class AnalysisJobController {
         guard !isRunning, !preflightRunning else { return }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aegis-preflight-\(UUID().uuidString)")
         preflightRunning = true; preflightReport = "Checking runtime and downloading any missing default weights…"
-        let settings = SavedSession(version: 1, created: Date(), project: project, python: python, mode: "preflight", backend: backend, threshold: threshold, stain: stain, input: input?.path ?? project, stage1Bundle: stage1Bundle.isEmpty ? nil : stage1Bundle, stage2Bundle: stage2Bundle.isEmpty ? nil : stage2Bundle, profilePath: profilePath.isEmpty ? nil : profilePath, profileName: profileName.isEmpty ? nil : profileName)
+        preflightChecks = []; preflightModels = [:]; preflightTimings = [:]; preflightOK = nil
+        let settings = SavedSession(version: 1, created: Date(), project: project, python: python, mode: "preflight", backend: backend, threshold: threshold, stain: stain, stainMethod: stainMethod == "none" ? nil : stainMethod, input: input?.path ?? project, stage1Bundle: stage1Bundle.isEmpty ? nil : stage1Bundle, stage2Bundle: stage2Bundle.isEmpty ? nil : stage2Bundle, profilePath: profilePath.isEmpty ? nil : profilePath, profileName: profileName.isEmpty ? nil : profileName)
         Task {
             let result = await WorkerUtility.run(settings: settings, directory: directory)
             preflightRunning = false; preflightReport = result
+            if let data = try? Data(contentsOf: directory.appendingPathComponent("preflight.json")),
+               let report = try? JSONDecoder().decode(PreflightReport.self, from: data) {
+                preflightOK = report.ok
+                preflightChecks = report.checks
+                preflightModels = report.models ?? [:]
+                preflightTimings = report.timings_ms ?? [:]
+            }
             try? FileManager.default.removeItem(at: directory)
         }
     }
@@ -228,7 +220,7 @@ final class AnalysisJobController {
     func rebindRuntime() {
         guard !isRunning, !preflightRunning, let output, let old = activeSettings else { return }
         let settings = SavedSession(version: 1, created: old.created, project: project, python: python,
-            mode: "rebind-runtime", backend: old.backend, threshold: old.threshold, stain: old.stain,
+            mode: "rebind-runtime", backend: old.backend, threshold: old.threshold, stain: old.stain, stainMethod: old.stainMethod,
             input: old.input, stage1Bundle: stage1Bundle.isEmpty ? nil : stage1Bundle,
             stage2Bundle: stage2Bundle.isEmpty ? nil : stage2Bundle,
             profilePath: profilePath.isEmpty ? nil : profilePath, profileName: old.profileName)
@@ -255,18 +247,30 @@ struct AnalysisRow: Decodable, Identifiable, Sendable {
     let review_reasons: [String]?
 }
 struct FileFailure: Decodable, Sendable { let file: String; let error: String }
+struct PreflightReport: Decodable, Sendable {
+    let ok: Bool
+    let checks: [PreflightCheck]
+    let models: [String: PreflightModel]?
+    let timings_ms: [String: Double]?
+}
+struct PreflightCheck: Decodable, Identifiable, Sendable {
+    let name: String; let ok: Bool; let detail: String
+    var id: String { name }
+}
+struct PreflightModel: Decodable, Sendable {
+    let backend: String?; let path: String?; let sha256: String?
+    let metadata_sha256: String?; let encoder_sha256: String?
+}
 struct SlideTile: Decodable, Identifiable, Sendable {
     let id: Int; let row: Int; let column: Int; let x: Int; let y: Int
     let probability: Double?; let subtype: String; let status: String?
     var statusLabel: String { status ?? (probability == nil ? "Skipped" : "Inferred") }
 }
-struct RowReview: Codable { var status: String }
-struct SessionReview: Codable { var reviewed: Bool }
-
 struct SavedSession: Codable, Sendable {
     let version: Int; let created: Date; let project: String; let python: String
     var mode: String
     let backend: String; let threshold: Double; let stain: Bool
+    var stainMethod: String? = nil
     var input: String
     var stage1Bundle: String? = nil
     var stage2Bundle: String? = nil
@@ -276,7 +280,8 @@ struct SavedSession: Codable, Sendable {
     func workerArguments(output: URL) -> [String] {
         var args = ["--project", project, "--input", input, "--output", output.path,
                     "--mode", mode, "--threshold", String(threshold), "--backend", backend]
-        if stain { args.append("--stain") }
+        if let stainMethod, stainMethod != "none" { args += ["--stain-method", stainMethod] }
+        else if stain { args.append("--stain") }
         if let stage1Bundle { args += ["--stage1-bundle", stage1Bundle] }
         if let stage2Bundle { args += ["--stage2-bundle", stage2Bundle] }
         if let profilePath { args += ["--profile", profilePath] }

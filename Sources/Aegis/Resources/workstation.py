@@ -16,12 +16,13 @@ def parser():
     for name in ('project', 'input', 'output', 'mode'):
         p.add_argument('--' + name, required=True)
     p.add_argument('--threshold', type=float, default=.15)
-    p.add_argument('--backend', choices=['auto', 'mlx', 'onnx', 'pytorch'], default='auto')
+    p.add_argument('--backend', choices=['general-v2', 'auto', 'mlx', 'onnx', 'pytorch'], default='auto')
     p.add_argument('--stage1-bundle')
     p.add_argument('--stage2-bundle')
     p.add_argument('--profile', help='Validation-derived operating profiles bound to the selected Stage 1 artifact')
     p.add_argument('--profile-name', default='recall_98')
     p.add_argument('--stain', action='store_true')
+    p.add_argument('--stain-method', choices=['none', 'reinhard', 'macenko'])
     p.add_argument('--tile-x', type=int, default=0)
     p.add_argument('--tile-y', type=int, default=0)
     p.add_argument('--retry-failed', action='store_true')
@@ -56,6 +57,12 @@ def fetch_weight(url, target, expected):
 
 def ensure_weights(root, args):
     import importlib.util
+    if args.backend == "general-v2":
+        from src.inference.general_v2 import DIRECTORY, FILES, REVISION
+        prefix = f"https://huggingface.co/AegisOSS/general-v2-mlx-experimental/resolve/{REVISION}/"
+        for name, digest in FILES.items():
+            fetch_weight(prefix + name, root / DIRECTORY / name, digest)
+        return
     manifest = json.loads(Path(__file__).with_name('weights.json').read_text())
     engines = {'mlx': 'mlx', 'onnx': 'onnxruntime', 'pytorch': 'torch'}
     for stage, custom in enumerate((args.stage1_bundle, args.stage2_bundle), 1):
@@ -88,7 +95,7 @@ def main():
     root, out = Path(a.project).expanduser().resolve(), Path(a.output).expanduser().resolve()
     if not 0 <= a.threshold <= 1:
         p.error('Threshold must be between zero and one')
-    if a.mode not in {'tile', 'batch', 'wsi', 'inspect', 'preflight', 'relink', 'rebind-runtime', 'export-session', 'import-session'}:
+    if a.mode not in {'tile', 'batch', 'wsi', 'inspect', 'preflight', 'relink', 'rebind-runtime', 'export-session', 'import-session', 'evaluate'}:
         p.error('Unsupported worker mode')
     sys.path.insert(0, str(root))
     if not (root / 'src/workstation/store.py').exists():
@@ -107,7 +114,7 @@ def main():
         copy_session(Path(a.input), out, importing=a.mode == 'import-session')
         return 0
     out.mkdir(parents=True, exist_ok=True)
-    if a.mode in {'tile', 'batch', 'wsi', 'preflight'}:
+    if a.mode in {'tile', 'batch', 'wsi', 'preflight', 'evaluate'}:
         try:
             ensure_weights(root, a)
         except Exception as error:
@@ -138,6 +145,8 @@ def main():
                 raise ValueError('Tile coordinates are outside this slide')
             slide.read_region((a.tile_x, a.tile_y), (224, 224)).save(out / 'selected-tile.png')
         return 0
+    if a.mode == 'evaluate':
+        return evaluate(a, root, out)
 
     with job_lock(out), SessionStore(out) as store:
         return analyze(a, root, out, store)
@@ -185,9 +194,14 @@ def analyze(a, root, out, store):
                     remaining=(elapsed / done * (total - done)) if done else None))
 
     is_batch = a.mode != 'wsi'
+    stain_method = a.stain_method or ('reinhard' if a.stain else 'none')
     settings = dict(project=str(root), input=str(Path(a.input).resolve()), mode=a.mode,
-                    threshold=a.threshold, backend=a.backend, stain=a.stain,
+                    threshold=a.threshold, backend=a.backend, stain=stain_method != 'none',
                     processing_version=2)
+    # Keep resumes of pre-v2 sessions byte-identical: only record the method
+    # when it is not the historical boolean behavior.
+    if stain_method not in ('none', 'reinhard'):
+        settings['stain_method'] = stain_method
     for name in ('stage1_bundle', 'stage2_bundle'):
         if getattr(a, name):
             settings[name] = str(Path(getattr(a, name)).resolve())
@@ -251,13 +265,13 @@ def analyze(a, root, out, store):
         def infer(image):
             checkpoint()
             image = image.convert('RGB')
-            if a.stain:
+            if stain_method != 'none':
                 from src.data_pipeline.stain_normalization import normalize_stain
-                image = Image.fromarray(normalize_stain(np.asarray(image)))
+                image = Image.fromarray(normalize_stain(np.asarray(image), stain_method))
             arr = np.asarray(image.resize((224, 224), Image.Resampling.BILINEAR), dtype=np.float32) / 255
             arr = (arr - np.array([.485, .456, .406], dtype=np.float32)) / np.array([.229, .224, .225], dtype=np.float32)
             tensor = np.ascontiguousarray(arr.transpose(2, 0, 1)[None])
-            prob, cancer, latency1 = stage1.predict_image(tensor, threshold=a.threshold)
+            prob, cancer, latency1 = stage1.predict_image(tensor, threshold=a.threshold, **({"image": image} if a.backend == "general-v2" else {}))
             subtype, confidence, breakdown, latency2 = None, None, {}, 0.
             if cancer:
                 before = time.perf_counter()
@@ -289,7 +303,7 @@ def analyze(a, root, out, store):
                 backend=models['stage1']['backend'], models=models,
                 inference_status='cancer' if cancer else 'benign', decision_margin=margin,
                 needs_review=bool(reasons), review_reasons=reasons,
-                preprocessing='Reinhard + ImageNet' if a.stain else 'ImageNet')
+                preprocessing=(stain_method.capitalize() + ' + ImageNet') if stain_method != 'none' else 'ImageNet')
 
         if is_batch:
             store.rebuild_journal()
@@ -390,6 +404,210 @@ def analyze(a, root, out, store):
             store.snapshot()
         for number, handler in previous_handler.items():
             signal.signal(number, handler)
+
+
+SUBTYPE_CODES = {'LUAD', 'LUSC', 'BRCA', 'CRC', 'GB', 'MEL', 'PRAD', 'AML', 'PAAD'}
+BENIGN_TOKENS = {'benign', 'normal', 'negative', 'noncancer', 'non-cancer', 'noncancerous',
+                 'non_cancer', 'non_cancerous', 'non-cancerous', 'healthy', 'no-tumor', 'notumor', 'no_cancer'}
+CANCER_TOKENS = {'cancer', 'malignant', 'tumor', 'tumour', 'positive', 'cancerous'}
+IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp'}
+
+
+def parse_label(raw, subtype=None):
+    token = (raw or '').strip().lower()
+    if token in {'1', 'cancer', 'malignant', 'positive', 'tumor', 'tumour', 'cancerous'}:
+        return 1, subtype
+    if token in {'0', 'benign', 'normal', 'negative', 'healthy'}:
+        return 0, None
+    upper = (raw or '').strip().upper()
+    if upper in SUBTYPE_CODES:
+        return 1, upper
+    raise ValueError(f'Unrecognized label {raw!r}; use benign/cancer, 0/1, or a subtype code')
+
+
+def label_from_path(path, root):
+    # Child folders win; the chosen folder's own name is the last hint so
+    # selecting .../cancerous directly still labels its images.
+    for part in [*reversed(path.relative_to(root).parts[:-1]), root.name]:
+        token = part.lower().replace('-', '_')
+        first = token.split('_')[0]
+        if token in BENIGN_TOKENS or first in BENIGN_TOKENS:
+            return 0, None
+        if part.upper() in SUBTYPE_CODES:
+            return 1, part.upper()
+        if token in CANCER_TOKENS or first in CANCER_TOKENS:
+            return 1, None
+    return None, None
+
+
+def collect_labeled(root):
+    """Return (path, binary label, ground-truth subtype) for every image.
+
+    ``labels.csv`` (columns file,label[,subtype]) wins when present; otherwise
+    labels come from benign/cancer or subtype folder names.
+    """
+    manifest = root / 'labels.csv'
+    if manifest.is_file():
+        items = []
+        with manifest.open(newline='', encoding='utf-8') as stream:
+            for row in csv.DictReader(stream):
+                raw = row.get('file') or row.get('file_path') or row.get('path') or ''
+                path = Path(raw)
+                if not path.is_absolute():
+                    path = root / path
+                if path.suffix.lower() not in IMAGE_SUFFIXES:
+                    continue
+                label, subtype = parse_label(row.get('label'), (row.get('subtype') or '').strip().upper() or None)
+                items.append((path.resolve(), label, subtype))
+        return items
+    files = sorted(p for p in root.rglob('*') if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
+    labeled, unlabeled = [], []
+    for path in files:
+        label, subtype = label_from_path(path, root)
+        if label is None:
+            unlabeled.append(path)
+        else:
+            labeled.append((path, label, subtype))
+    if unlabeled:
+        sample = ', '.join(str(p.relative_to(root)) for p in unlabeled[:5])
+        raise ValueError(
+            f'{len(unlabeled)} images have no label. Put images in benign/ or cancer/ folders, '
+            f'use subtype folder names, or add labels.csv. Examples: {sample}')
+    return labeled
+
+
+def roc_auc(y_true, probability):
+    import numpy as np
+    positives = probability[y_true == 1]
+    negatives = probability[y_true == 0]
+    if positives.size == 0 or negatives.size == 0:
+        return None
+    order = np.argsort(probability, kind='mergesort')
+    ranks = np.empty(probability.size, dtype=float)
+    ordered = probability[order]
+    index = 0
+    while index < probability.size:
+        end = index
+        while end + 1 < probability.size and ordered[end + 1] == ordered[index]:
+            end += 1
+        ranks[order[index:end + 1]] = (index + end) / 2 + 1
+        index = end + 1
+    return float((ranks[y_true == 1].sum() - positives.size * (positives.size + 1) / 2)
+                 / (positives.size * negatives.size))
+
+
+def evaluate(a, root, out):
+    import numpy as np
+    from PIL import Image
+    from src.workstation.store import atomic_json
+    from src.workstation.runtime import load_predictors, model_info, load_operating_profile
+
+    threshold = a.threshold
+    profile = None
+    if a.profile:
+        profile, threshold = load_operating_profile(a.profile, a.profile_name)
+    stain_method = a.stain_method or ('reinhard' if a.stain else 'none')
+    items = collect_labeled(Path(a.input))
+    if not items:
+        raise RuntimeError('No supported images found in the selected folder')
+    stage1, stage2 = load_predictors(a.backend, a.stage1_bundle, a.stage2_bundle)
+    models = dict(stage1=model_info(1, stage1), stage2=model_info(2, stage2))
+    if profile is not None and profile.get('model_sha256') != models['stage1']['sha256']:
+        raise RuntimeError('Operating profile belongs to a different Stage 1 artifact; select its matching model')
+
+    mean = np.array([.485, .456, .406], dtype=np.float32)
+    std = np.array([.229, .224, .225], dtype=np.float32)
+    rows = []
+    started = time.perf_counter()
+    for index, (path, label, gt_subtype) in enumerate(items):
+        entry = dict(file=str(path), name=path.name, label=int(label), gt_subtype=gt_subtype)
+        try:
+            with Image.open(path) as image:
+                image = image.convert('RGB')
+                if stain_method != 'none':
+                    from src.data_pipeline.stain_normalization import normalize_stain
+                    image = Image.fromarray(normalize_stain(np.asarray(image), stain_method))
+                array = np.asarray(image.resize((224, 224), Image.Resampling.BILINEAR), dtype=np.float32) / 255
+                array = (array - mean) / std
+                tensor = np.ascontiguousarray(array.transpose(2, 0, 1)[None])
+                probability, cancer, stage1_ms = stage1.predict_image(
+                    tensor, threshold=threshold,
+                    **({'image': image} if a.backend == 'general-v2' else {}))
+                subtype, confidence, stage2_ms = None, None, 0.
+                if cancer:
+                    before = time.perf_counter()
+                    subtype, confidence, _ = stage2.predict_subtype(tensor)
+                    stage2_ms = (time.perf_counter() - before) * 1000
+            entry.update(probability=float(probability), predicted=int(bool(cancer)),
+                         subtype=subtype, subtype_confidence=None if confidence is None else float(confidence),
+                         stage1_ms=float(stage1_ms), stage2_ms=float(stage2_ms))
+        except Exception as error:
+            entry.update(probability=None, predicted=None, error=str(error))
+        rows.append(entry)
+        atomic_json(out / 'progress.json', dict(done=index + 1, total=len(items),
+                                                elapsed=time.perf_counter() - started))
+
+    scored = [row for row in rows if row.get('probability') is not None]
+    if not scored:
+        raise RuntimeError('No images could be scored; review the per-file errors')
+    y_true = np.array([row['label'] for row in scored])
+    probability = np.array([row['probability'] for row in scored])
+
+    def point(value):
+        predicted = probability >= value
+        tp = int(np.sum(predicted & (y_true == 1)))
+        fp = int(np.sum(predicted & (y_true == 0)))
+        fn = int(np.sum(~predicted & (y_true == 1)))
+        tn = int(np.sum(~predicted & (y_true == 0)))
+        sensitivity = tp / (tp + fn) if tp + fn else 0.
+        specificity = tn / (tn + fp) if tn + fp else 0.
+        precision = tp / (tp + fp) if tp + fp else 0.
+        f1 = 2 * precision * sensitivity / (precision + sensitivity) if precision + sensitivity else 0.
+        return dict(threshold=round(float(value), 4), tp=tp, fp=fp, tn=tn, fn=fn,
+                    sensitivity=sensitivity, specificity=specificity, precision=precision,
+                    f1=f1, accuracy=(tp + tn) / len(y_true),
+                    missed_cancers=fn, false_positives=fp)
+
+    sweep = [point(value) for value in np.round(np.arange(.01, 1.0, .01), 2)]
+    metrics = point(threshold)
+    metrics['roc_auc'] = roc_auc(y_true, probability)
+    roc = dict(fpr=[1 - item['specificity'] for item in sweep],
+               tpr=[item['sensitivity'] for item in sweep],
+               thresholds=[item['threshold'] for item in sweep])
+    pr = dict(recall=[item['sensitivity'] for item in sweep],
+              precision=[item['precision'] for item in sweep])
+
+    subtype_rows = [row for row in scored if row.get('gt_subtype')]
+    subtype = None
+    if subtype_rows:
+        per_class = {}
+        for row in subtype_rows:
+            truth = row['gt_subtype']
+            predicted = row.get('subtype') or 'none'
+            bucket = per_class.setdefault(truth, dict(total=0, correct=0, predicted={}))
+            bucket['total'] += 1
+            bucket['predicted'][predicted] = bucket['predicted'].get(predicted, 0) + 1
+            if predicted == truth:
+                bucket['correct'] += 1
+        subtype = dict(total=len(subtype_rows), correct=sum(b['correct'] for b in per_class.values()),
+                       per_class=per_class, stage2_only=True)
+
+    result = dict(ok=True, threshold=threshold, backend=models['stage1']['backend'], models=models,
+                  stain_method=stain_method,
+                  counts=dict(files=len(rows), scored=len(scored), errors=len(rows) - len(scored),
+                              cancer=int(y_true.sum()), benign=int((y_true == 0).sum())),
+                  metrics=metrics, roc=roc, pr=pr, sweep=sweep, subtype=subtype, rows=rows)
+    atomic_json(out / 'evaluation.json', result)
+    with (out / 'evaluation.csv').open('w', newline='', encoding='utf-8') as stream:
+        fields = ['file', 'name', 'label', 'gt_subtype', 'probability', 'predicted', 'subtype',
+                  'subtype_confidence', 'stage1_ms', 'stage2_ms', 'error']
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+    print(json.dumps(dict(ok=True, files=len(rows), threshold=threshold,
+                         sensitivity=metrics['sensitivity'], specificity=metrics['specificity'],
+                         roc_auc=metrics['roc_auc'])), flush=True)
+    return 0
 
 
 if __name__ == '__main__':

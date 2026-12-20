@@ -22,6 +22,7 @@ struct PythonWorkspace: View {
     @State private var dropTargeted = false
     @State private var loadingPreview = false
     @State private var previewImage: NSImage?
+    @State private var spatialExpanded = false
 
     private var selectedResult: AnalysisRow? {
         visibleRows.first(where: { $0.id == selectedID }) ?? visibleRows.first
@@ -59,7 +60,22 @@ struct PythonWorkspace: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                if let name = selectedResult?.file_name ?? job.input?.lastPathComponent {
+                    Text(name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 380)
+                        .help(name)
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
+                Button("Run Analysis", systemImage: "play.fill") { job.run() }
+                    .disabled(job.input == nil || job.isRunning || (singleTile && job.mode != "tile"))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityIdentifier("run-analysis")
+                    .help("Run analysis (⌘Return)")
                 if singleTile {
                     Button("Choose Image…", systemImage: "photo.badge.plus") { chooseInput(mode: "tile") }
                         .disabled(job.isRunning).help("Choose an image (⌘O)")
@@ -71,11 +87,6 @@ struct PythonWorkspace: View {
                     } label: { Label("Open", systemImage: "folder") }
                     .disabled(job.isRunning).help("Open an image, folder, or slide")
                 }
-                Button("Run Analysis", systemImage: "play.fill") { job.run() }
-                    .disabled(job.input == nil || job.isRunning || (singleTile && job.mode != "tile"))
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .accessibilityIdentifier("run-analysis")
-                    .help("Run analysis (⌘Return)")
                 if job.isRunning {
                     Button(job.isPaused ? "Resume" : "Pause", systemImage: job.isPaused ? "play" : "pause") { job.togglePause() }
                     Button("Cancel", systemImage: "stop") { job.cancel() }
@@ -139,7 +150,7 @@ struct PythonWorkspace: View {
                 Spacer()
                 Menu {
                     Toggle("Closest to threshold first", isOn: $reviewFirst)
-                    Toggle("Flagged and unreviewed only", isOn: $flaggedOnly)
+                    Toggle("Flagged only", isOn: $flaggedOnly)
                 } label: { Image(systemName: "line.3.horizontal.decrease") }
                 .menuStyle(.borderlessButton).fixedSize().help("Filter images")
                 .accessibilityLabel("Filter images")
@@ -214,7 +225,7 @@ struct PythonWorkspace: View {
                             .buttonStyle(.bordered)
                         }
                         .controlSize(.large)
-                        Label("On device · " + job.backend.uppercased(), systemImage: "cpu")
+                        Label("On device · " + job.backendTitle, systemImage: "cpu")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -238,30 +249,21 @@ struct PythonWorkspace: View {
                     }.frame(maxWidth: 460).padding(28).frame(maxWidth: .infinity)
                 }.defaultScrollAnchor(.center)
             } else {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(selectedResult?.file_name ?? job.input?.lastPathComponent ?? "Whole slide")
-                            .font(.headline).lineLimit(1).truncationMode(.middle)
-                        Text(job.mode == "batch" && job.rows.isEmpty ? "Image folder" : job.mode == "wsi" && job.output != nil ? "Slide overview" : "Original image")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if let url = previewURL {
-                        Button("Reveal in Finder", systemImage: "arrow.up.forward.square") {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Reveal image in Finder")
-                    }
-                }.padding(20)
                 if job.mode == "wsi", job.output != nil, !job.slideSummary.isEmpty {
                     Picker("Slide view", selection: $layer) {
                         Text("Original").tag("thumbnail")
                         Text("Heatmap").tag("heatmap")
                         Text("Subtypes").tag("subtype")
                         Text("Panel").tag("composite")
-                    }.pickerStyle(.segmented).padding(.horizontal, 20).padding(.bottom, 12)
+                    }.pickerStyle(.segmented).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 12)
                 }
                 if let previewImage {
-                    ImageCanvas(image: previewImage).id(previewURL)
+                    ImageCanvas(
+                        image: previewImage,
+                        status: job.input == nil ? "On-device analysis" : job.message,
+                        progress: job.progress,
+                        isRunning: job.isRunning
+                    ).id(previewURL)
                 } else if loadingPreview {
                     ProgressView("Opening image…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if job.isRunning || (job.output == nil && job.mode != "tile") {
@@ -280,7 +282,7 @@ struct PythonWorkspace: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            statusBar
+            if previewImage == nil { statusBar }
         }
         .overlay {
             if dropTargeted && !job.isRunning {
@@ -332,7 +334,7 @@ struct PythonWorkspace: View {
                     }
                     Text(job.mode == "wsi" ? "Scan tissue in 224 × 224 regions at source resolution. Background regions are skipped." : "Resize each entire image to 224 × 224. Fine details may be lost in large images.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    LabeledContent("Backend", value: job.backend.uppercased())
+                    LabeledContent("Backend", value: job.backendTitle)
                     if job.profilePath.isEmpty {
                         LabeledContent("Threshold", value: job.threshold.formatted(.percent))
                     } else {
@@ -356,30 +358,14 @@ struct PythonWorkspace: View {
                 if !row.subtype_breakdown.isEmpty {
                     Section("Subtype classification") {
                         SubtypeProbabilityChart(probabilities: row.subtype_breakdown, uncertain: row.stage2_needs_review == true)
-                        if row.stage2_method == "multiscale" {
-                            Label("Multi-crop average", systemImage: "square.grid.2x2")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
                     }
                 }
-                Section {
-                    Picker("Review", selection: Binding(get: { job.rowReviews[row.id]?.status ?? "unreviewed" }, set: { job.setRowReview(row.id, status: $0) })) {
-                        Text("Unreviewed").tag("unreviewed")
-                        Text("Reviewed").tag("reviewed")
-                        Text("Follow-up").tag("follow-up")
-                    }
-                    if let reasons = row.review_reasons, !reasons.isEmpty {
-                        Text(reasons.joined(separator: "; ")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Section {
-                    DisclosureGroup("Inference details") {
-                        LabeledContent("Backend", value: row.backend)
-                        LabeledContent("Stage 1", value: String(format: "%.1f ms", row.stage1_ms))
-                        LabeledContent("Stage 2", value: row.is_cancerous ? String(format: "%.1f ms", row.stage2_ms) : "Skipped")
-                        if let qc = row.qc_status { LabeledContent("Quality", value: qc) }
-                        Text(job.modelDetails).font(.caption).textSelection(.enabled)
-                    }
+                Section("Inference details") {
+                    LabeledContent("Backend", value: row.backend)
+                    LabeledContent("Stage 1", value: String(format: "%.1f ms", row.stage1_ms))
+                    LabeledContent("Stage 2", value: row.is_cancerous ? String(format: "%.1f ms", row.stage2_ms) : "Skipped")
+                    if let qc = row.qc_status { LabeledContent("Quality", value: qc) }
+                    Text(job.modelDetails).font(.caption).textSelection(.enabled)
                 }
             }
             if job.mode == "wsi" { slideInspector }
@@ -390,19 +376,6 @@ struct PythonWorkspace: View {
                             .font(.caption).textSelection(.enabled)
                     }
                     Button("Retry Failed Files Only") { job.run(resuming: true, retryFailed: true) }.disabled(job.isRunning)
-                }
-            }
-            if job.output != nil {
-                Section {
-                    DisclosureGroup("Analysis notes") {
-                        TextEditor(text: $job.notes).frame(height: 100)
-                            .accessibilityIdentifier("case-notes").onChange(of: job.notes) { job.saveNotes() }
-                        Toggle("Session reviewed", isOn: $job.reviewed).onChange(of: job.reviewed) { job.saveReview() }
-                    }
-                    DisclosureGroup("Runtime log", isExpanded: $job.showingLog) {
-                        Text(job.log.isEmpty ? "No runtime output." : job.log)
-                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                    }
                 }
             }
         }.formStyle(.grouped).scrollContentBackground(.hidden)
@@ -418,7 +391,7 @@ struct PythonWorkspace: View {
         }
         if !job.tiles.isEmpty {
             Section {
-                DisclosureGroup("Spatial tile map") {
+                InspectorDisclosure(title: "Spatial tile map", isExpanded: $spatialExpanded) {
                     Chart(job.tiles.filter { $0.probability != nil }) { tile in
                         RectangleMark(xStart: .value("Column", tile.column), xEnd: .value("Column", tile.column + 1), yStart: .value("Row", tile.row), yEnd: .value("Row", tile.row + 1))
                             .foregroundStyle(by: .value("Cancer probability", tile.probability ?? 0))
@@ -465,9 +438,16 @@ struct PythonWorkspace: View {
                         Button("Choose Input…", systemImage: "folder") { chooseInput() }.disabled(job.process != nil).accessibilityIdentifier("choose-input")
                         if let input = job.input { Label(input.lastPathComponent, systemImage: "doc").font(.caption).lineLimit(2).help(input.path) }
                     }
-                    Picker("Backend", selection: $job.backend) {
+                    Picker("Backend", selection: Binding(get: { job.backend }, set: { value in
+                        job.backend = value
+                        job.threshold = job.defaultThreshold
+                        if value == "general-v2" {
+                            job.stage1Bundle = ""; job.stage2Bundle = ""; job.profilePath = ""
+                        }
+                    })) {
                         Text("Automatic").tag("auto")
-                        Text("MLX").tag("mlx")
+                        Text("General v2 · MLX (experimental)").tag("general-v2")
+                        Text("Classic MLX").tag("mlx")
                         Text("ONNX Runtime").tag("onnx")
                         Text("PyTorch").tag("pytorch")
                     }.disabled(job.process != nil).accessibilityIdentifier("analysis-backend")
@@ -476,9 +456,15 @@ struct PythonWorkspace: View {
                     HStack {
                         Text(job.threshold, format: .percent).monospacedDigit()
                         Spacer()
-                        Button("Default · 15%") { job.threshold = 0.15 }.disabled(job.process != nil)
+                        Button("Default · " + job.defaultThreshold.formatted(.percent)) { job.threshold = job.defaultThreshold }.disabled(job.process != nil)
                     }
-                    Toggle("Stain normalization", isOn: $job.stain).disabled(job.process != nil)
+                    Picker("Stain normalization", selection: $job.stainMethod) {
+                        Text("None").tag("none")
+                        Text("Reinhard").tag("reinhard")
+                        Text("Macenko").tag("macenko")
+                    }.disabled(job.process != nil)
+                    Text("Normalizes color before inference. Applied to every tile in the job.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Text("Missing default weights download from Hugging Face on first analysis or runtime check. Images stay on your Mac.")
@@ -486,8 +472,10 @@ struct PythonWorkspace: View {
                     DisclosureGroup("Runtime configuration") {
                     HStack { TextField("Project folder", text: $job.project); Button("Choose…") { chooseRuntimePath(\.project, directory: true) } }
                     HStack { TextField("Python executable", text: $job.python); Button("Choose…") { chooseRuntimePath(\.python) } }
+                    if job.backend != "general-v2" {
                     HStack { TextField("Stage 1 MLX bundle (optional)", text: $job.stage1Bundle); Button("Choose…") { chooseRuntimePath(\.stage1Bundle) } }
                     HStack { TextField("Stage 2 MLX bundle (optional)", text: $job.stage2Bundle); Button("Choose…") { chooseRuntimePath(\.stage2Bundle) } }
+                    }
                     HStack { TextField("Operating profile JSON (optional)", text: $job.profilePath); Button("Choose…") { chooseRuntimePath(\.profilePath) } }
                     TextField("Profile name (optional)", text: $job.profileName)
                     Text("Profiles must match the loaded model fingerprint. A selected profile determines the decision threshold.").font(.caption).foregroundStyle(.secondary)
@@ -538,7 +526,7 @@ struct PythonWorkspace: View {
 
     private var visibleRows: [AnalysisRow] {
         (reviewFirst ? job.reviewRows : job.rows).filter { row in
-            (!flaggedOnly || ((row.needs_review ?? false) && job.rowReviews[row.id]?.status != "reviewed")) &&
+            (!flaggedOnly || (row.needs_review ?? false)) &&
             (search.isEmpty || row.file_name.localizedCaseInsensitiveContains(search))
         }
     }
@@ -615,5 +603,16 @@ struct PythonWorkspace: View {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
         guard panel.runModal() == .OK, let source = panel.url else { return }
         job.transferSession(from: source, to: SavedSession.root.appendingPathComponent(UUID().uuidString), importing: true)
+    }
+}
+
+/// Dedicated folder-analysis entry point. It shares the app-owned job, so a
+/// running scan keeps going when navigating away.
+struct BatchAnalysisView: View {
+    @Bindable var job: AnalysisJobController
+
+    var body: some View {
+        PythonWorkspace(job: job)
+            .onAppear { if !job.isRunning { job.mode = "batch" } }
     }
 }

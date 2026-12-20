@@ -4,11 +4,11 @@ import XCTest
 final class AnalysisJobControllerTests: XCTestCase {
     @MainActor
     func testLaunchUsesRealSingleTileAndMLX() {
-        XCTAssertEqual(AegisAppState().selectedDestination, .tileAnalysis)
+        XCTAssertEqual(AegisAppState().selectedDestination, .fileAnalysis)
         let job = AnalysisJobController()
         XCTAssertEqual(job.mode, "tile")
-        XCTAssertEqual(job.backend, "mlx")
-        XCTAssertEqual(job.threshold, 0.15)
+        XCTAssertEqual(job.backend, "general-v2")
+        XCTAssertEqual(job.threshold, 0.3775406687981454)
         XCTAssertFalse(job.stain)
         XCTAssertNil(job.input)
     }
@@ -29,6 +29,22 @@ final class AnalysisJobControllerTests: XCTestCase {
         XCTAssertNil(session.stage1Bundle)
         XCTAssertEqual(session.threshold, 0.15)
         XCTAssertFalse(session.workerArguments(output: root).contains("--stage1-bundle"))
+    }
+
+    func testStainMethodArgumentsAndLegacyDecode() throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let macenko = SavedSession(version: 1, created: Date(), project: "/tmp", python: "/python", mode: "tile", backend: "auto", threshold: 0.5, stain: true, stainMethod: "macenko", input: "/tmp/x")
+        let args = macenko.workerArguments(output: root)
+        XCTAssertEqual(args.firstIndex(of: "--stain-method").map { args[$0 + 1] }, "macenko")
+        XCTAssertFalse(args.contains("--stain"))
+
+        let legacy = """
+        {"version":1,"created":0,"project":"/tmp","python":"/usr/bin/python3","mode":"tile","backend":"auto","threshold":0.15,"stain":true,"input":"/tmp/slide.png"}
+        """
+        try Data(legacy.utf8).write(to: root.appendingPathComponent("session.json"))
+        let decoded = try SessionArchive.read(root)
+        XCTAssertNil(decoded.stainMethod)
+        XCTAssertTrue(decoded.workerArguments(output: root).contains("--stain"))
     }
 
     func testUnknownSchemaIsRejectedWithoutChangingFiles() throws {
@@ -88,6 +104,17 @@ final class AnalysisJobControllerTests: XCTestCase {
         XCTAssertNil(unchanged.rows)
         let restored = await reader.read(root, mode: "batch", force: true)
         XCTAssertEqual(restored.rows?.count, 1)
+    }
+
+    func testPreflightReportDecodesWorkerOutput() throws {
+        let json = """
+        {"ok":true,"checks":[{"name":"Python","ok":true,"detail":"3.13"}],"models":{"stage1":{"backend":"mlx","path":"/tmp/s1.npz","sha256":"abc","metadata_sha256":"def"}},"timings_ms":{"stage1":1.2,"stage2":3.4}}
+        """
+        let report = try JSONDecoder().decode(PreflightReport.self, from: Data(json.utf8))
+        XCTAssertTrue(report.ok)
+        XCTAssertEqual(report.checks.first?.name, "Python")
+        XCTAssertEqual(report.models?["stage1"]?.sha256, "abc")
+        XCTAssertEqual(report.timings_ms?["stage2"], 3.4)
     }
 
     func testSkippedTileDecodesWithoutProbability() throws {

@@ -12,9 +12,11 @@ enum AegisIcon {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var jobController: AnalysisJobController?
+    var evaluationController: EvaluationController?
 
     func applicationWillTerminate(_ notification: Notification) {
         jobController?.cancel()
+        evaluationController?.cancel()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -39,13 +41,14 @@ public struct Aegis: App {
     @Environment(\.colorScheme) private var appearance
     @State private var state = AegisAppState()
     @State private var job = AnalysisJobController()
+    @State private var evaluation = EvaluationController()
 
     public init() {}
 
     public var body: some Scene {
         Window("Aegis", id: "main") {
-            AegisAppShell(state: state, job: job)
-                .onAppear { appDelegate.jobController = job }
+            AegisAppShell(state: state, job: job, evaluation: evaluation)
+                .onAppear { appDelegate.jobController = job; appDelegate.evaluationController = evaluation }
                 .onChange(of: appearance, initial: true) { _, scheme in
                     // Bundled launches use the Icon Composer catalog in Finder and the Dock.
                     guard Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") == nil else { return }
@@ -63,7 +66,7 @@ public struct Aegis: App {
 
             CommandGroup(replacing: .newItem) {
                 Button("Open Image…") {
-                    state.selectedDestination = .tileAnalysis
+                    state.selectedDestination = .fileAnalysis
                     job.requestedInputMode = "tile"
                 }
                 .keyboardShortcut("o", modifiers: .command)
@@ -84,53 +87,26 @@ public struct Aegis: App {
                 .disabled(job.isRunning)
             }
 
-            CommandMenu("Cascade") {
-                Button("Generate Cascade Sample") {
-                    state.runSingleTileCascade()
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(state.isScanning)
-
-                Button("Generate Batch Sample") {
-                    state.startBatchScan()
-                }
-                .keyboardShortcut("b", modifiers: .command)
-                .disabled(state.isBatchScanning)
-
-                Button("Regenerate Sample WSI Map") {
-                    state.runWSIScan()
-                }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(state.isWSIScanning)
-
-                Divider()
-
-                Button("Toggle High-Recall Mode (0.15)") {
-                    state.highRecallMode.toggle()
-                }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
-            }
-
             CommandMenu("Workspaces") {
                 Button("Analyze Files") { state.selectedDestination = .fileAnalysis }
                 .keyboardShortcut("1", modifiers: .command)
 
-                Button("Single Tile Inspection") {
-                    state.selectedDestination = .tileAnalysis
-                }
-                .keyboardShortcut("2", modifiers: .command)
-
-                Button("Batch Directory Scanner") {
+                Button("Batch Scan") {
                     state.selectedDestination = .batchScan
                 }
                 .keyboardShortcut("3", modifiers: .command)
 
-                Button("Gigapixel WSI Scanner") {
+                Button("Whole Slide Demo") {
                     state.selectedDestination = .wsiScan
                 }
                 .keyboardShortcut("4", modifiers: .command)
 
-                Button("Edge Runtime & Benchmarks") {
+                Button("Evaluate Labeled Set") {
+                    state.selectedDestination = .evaluation
+                }
+                .keyboardShortcut("5", modifiers: .command)
+
+                Button("Runtime Diagnostics") {
                     state.selectedDestination = .runtimeDiagnostics
                 }
                 .keyboardShortcut("6", modifiers: .command)

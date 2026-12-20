@@ -86,136 +86,6 @@ public enum OncoTreeSubtype: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-// MARK: - Stain Normalization Modes
-
-public enum StainNormalizationMode: String, CaseIterable, Identifiable {
-    case none = "Raw RGB"
-    case reinhard = "Reinhard (Lab)"
-    case macenko = "Macenko (SVD)"
-
-    public var id: String { rawValue }
-
-    public var subtitle: String {
-        switch self {
-        case .none: return "Unmodified sensor input"
-        case .reinhard: return "Color statistics transfer in Lab space"
-        case .macenko: return "Optical density stain matrix decomposition"
-        }
-    }
-
-    public var symbol: String {
-        switch self {
-        case .none: return "camera.filters"
-        case .reinhard: return "slider.horizontal.2.square"
-        case .macenko: return "wand.and.stars"
-        }
-    }
-}
-
-// MARK: - Edge Inference Backend
-
-public enum InferenceBackend: String, CaseIterable, Identifiable {
-    case onnxInt8 = "ONNX Runtime (Signed INT8)"
-    case coreML = "Apple CoreML (Neural Engine)"
-    case mlxHybrid = "Apple Silicon MLX (Metal)"
-    case simulated = "Edge Engine Sandbox"
-
-    public var id: String { rawValue }
-
-    public var statusSummary: String {
-        switch self {
-        case .onnxInt8: return "Demo profile · 15.7 MB / 22.7 MB INT8 artifacts"
-        case .coreML: return "Demo profile · Core ML target; no model loaded"
-        case .mlxHybrid: return "Demo profile · MLX target; no model loaded"
-        case .simulated: return "Local simulated profile · no model loaded"
-        }
-    }
-
-    public var badgeSymbol: String {
-        switch self {
-        case .onnxInt8: return "cpu.fill"
-        case .coreML: return "apple.logo"
-        case .mlxHybrid: return "bolt.shield.fill"
-        case .simulated: return "sparkles"
-        }
-    }
-}
-
-// MARK: - Single Tile Cascade Result
-
-public struct SingleTileResult: Identifiable {
-    public let id: UUID
-    public var fileName: String
-    public var sourcePath: String?
-    public var stage1CancerProbability: Double
-    public var thresholdUsed: Double
-    public var wasEarlyExited: Bool
-    public var topSubtype: OncoTreeSubtype?
-    public var topSubtypeConfidence: Double?
-    public var subtypeProbabilities: [OncoTreeSubtype: Double]
-    public var stage1LatencyMs: Double
-    public var stage2LatencyMs: Double
-    public var totalLatencyMs: Double
-    public var stainMode: StainNormalizationMode
-    public var scannedAt: Date
-    public var sampleTag: String?
-    public var inputDimensions: String
-    public var opticalDensityMean: Double
-    public var opticalDensityStd: Double
-
-    public var isCancerous: Bool {
-        stage1CancerProbability >= thresholdUsed
-    }
-
-    public var verdictTitle: String {
-        if wasEarlyExited {
-            return "Early Exit: Non-Cancerous / Benign"
-        } else {
-            return "Cancer Detected: \(topSubtype?.fullName ?? "Malignant")"
-        }
-    }
-
-    public init(
-        id: UUID = UUID(),
-        fileName: String,
-        sourcePath: String? = nil,
-        stage1CancerProbability: Double,
-        thresholdUsed: Double,
-        wasEarlyExited: Bool,
-        topSubtype: OncoTreeSubtype? = nil,
-        topSubtypeConfidence: Double? = nil,
-        subtypeProbabilities: [OncoTreeSubtype: Double] = [:],
-        stage1LatencyMs: Double,
-        stage2LatencyMs: Double = 0.0,
-        totalLatencyMs: Double,
-        stainMode: StainNormalizationMode = .none,
-        scannedAt: Date = Date(),
-        sampleTag: String? = nil,
-        inputDimensions: String = "224 × 224 × 3",
-        opticalDensityMean: Double = 0.468,
-        opticalDensityStd: Double = 0.182
-    ) {
-        self.id = id
-        self.fileName = fileName
-        self.sourcePath = sourcePath
-        self.stage1CancerProbability = stage1CancerProbability
-        self.thresholdUsed = thresholdUsed
-        self.wasEarlyExited = wasEarlyExited
-        self.topSubtype = topSubtype
-        self.topSubtypeConfidence = topSubtypeConfidence
-        self.subtypeProbabilities = subtypeProbabilities
-        self.stage1LatencyMs = stage1LatencyMs
-        self.stage2LatencyMs = stage2LatencyMs
-        self.totalLatencyMs = totalLatencyMs
-        self.stainMode = stainMode
-        self.scannedAt = scannedAt
-        self.sampleTag = sampleTag
-        self.inputDimensions = inputDimensions
-        self.opticalDensityMean = opticalDensityMean
-        self.opticalDensityStd = opticalDensityStd
-    }
-}
-
 // MARK: - Batch Scan Item
 
 public struct BatchScanItem: Identifiable {
@@ -260,48 +130,6 @@ public struct BatchScanItem: Identifiable {
     }
 }
 
-// MARK: - Batch Scan Aggregate Summary
-
-public struct BatchScanSummary {
-    public var totalTiles: Int
-    public var processedTiles: Int
-    public var benignEarlyExits: Int
-    public var cancerTiles: Int
-    public var totalLatencySeconds: Double
-    public var subtypeCounts: [OncoTreeSubtype: Int]
-
-    public var computeSavingsPercent: Double {
-        guard processedTiles > 0 else { return 0.0 }
-        return (Double(benignEarlyExits) / Double(processedTiles)) * 100.0
-    }
-
-    public var averageLatencyMs: Double {
-        guard processedTiles > 0 else { return 0.0 }
-        return (totalLatencySeconds * 1000.0) / Double(processedTiles)
-    }
-
-    public var tilesPerSecond: Double {
-        guard totalLatencySeconds > 0 else { return 0.0 }
-        return Double(processedTiles) / totalLatencySeconds
-    }
-
-    public init(
-        totalTiles: Int = 0,
-        processedTiles: Int = 0,
-        benignEarlyExits: Int = 0,
-        cancerTiles: Int = 0,
-        totalLatencySeconds: Double = 0.0,
-        subtypeCounts: [OncoTreeSubtype: Int] = [:]
-    ) {
-        self.totalTiles = totalTiles
-        self.processedTiles = processedTiles
-        self.benignEarlyExits = benignEarlyExits
-        self.cancerTiles = cancerTiles
-        self.totalLatencySeconds = totalLatencySeconds
-        self.subtypeCounts = subtypeCounts
-    }
-}
-
 // MARK: - Gigapixel WSI Slide Models
 
 public struct WSISlideResult: Identifiable {
@@ -338,8 +166,7 @@ public struct WSISlideResult: Identifiable {
 public enum AegisDestination: Hashable, CaseIterable, Identifiable {
     case fileAnalysis
     case savedAnalyses
-    case tileAnalysis
-    case tileDemo
+    case evaluation
     case batchScan
     case wsiScan
     case runtimeDiagnostics
@@ -350,8 +177,7 @@ public enum AegisDestination: Hashable, CaseIterable, Identifiable {
         switch self {
         case .fileAnalysis: return "Analyze Files"
         case .savedAnalyses: return "Saved Analyses"
-        case .tileAnalysis: return "Single Tile"
-        case .tileDemo: return "Tile Demo"
+        case .evaluation: return "Evaluate"
         case .batchScan: return "Batch Scan"
         case .wsiScan: return "Whole Slide"
         case .runtimeDiagnostics: return "Runtime"
@@ -362,11 +188,10 @@ public enum AegisDestination: Hashable, CaseIterable, Identifiable {
         switch self {
         case .fileAnalysis: return "Tile, folder, and whole-slide inference"
         case .savedAnalyses: return "Your local analysis sessions"
-        case .tileAnalysis: return "Analyze your own image"
-        case .tileDemo: return "Simulated sample output · no image inference"
-        case .batchScan: return "Generated sample rows and simulated timing"
+        case .evaluation: return "Metrics and threshold sweep on a labeled set"
+        case .batchScan: return "Image folder inference"
         case .wsiScan: return "Generated sample tile map · no WSI analysis"
-        case .runtimeDiagnostics: return "Model validation metadata and simulated timing"
+        case .runtimeDiagnostics: return "Python environment and loaded model checks"
         }
     }
 
@@ -374,8 +199,7 @@ public enum AegisDestination: Hashable, CaseIterable, Identifiable {
         switch self {
         case .fileAnalysis: return "doc.viewfinder"
         case .savedAnalyses: return "clock"
-        case .tileAnalysis: return "viewfinder.rectangular"
-        case .tileDemo: return "photo.stack"
+        case .evaluation: return "chart.xyaxis.line"
         case .batchScan: return "folder.fill.badge.gearshape"
         case .wsiScan: return "square.3.layers.3d.down.right"
         case .runtimeDiagnostics: return "cpu.fill"
